@@ -1,0 +1,5 @@
+"""SSH client module."""
+
+from .client import SSHClient
+
+__all__ = ["SSHClient"]
