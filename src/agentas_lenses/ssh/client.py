@@ -1,6 +1,7 @@
 """SSH client for remote command execution."""
 
 import asyncio
+import os
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -54,9 +55,14 @@ class SSHClient:
                 "known_hosts": None,  # Disable host key checking for simplicity
             }
 
+            # Use SSH agent if available
+            agent_sock = os.environ.get("SSH_AUTH_SOCK")
+            if agent_sock:
+                options["agent_path"] = agent_sock
+
             if self.key_path:
                 options["client_keys"] = [str(self.key_path)]
-            elif self.password:
+            if self.password:
                 options["password"] = self.password
 
             self._connection = await asyncssh.connect(**options)

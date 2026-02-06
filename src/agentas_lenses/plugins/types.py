@@ -1,6 +1,7 @@
 """Plugin type definitions."""
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -9,6 +10,7 @@ from textual.widget import Widget
 
 if TYPE_CHECKING:
     from ..ssh.client import SSHClient
+    from .events import EventBus
 
 
 @dataclass
@@ -28,17 +30,32 @@ class PluginContext:
     config: dict[str, Any] = field(default_factory=dict)
     _state: dict[str, Any] = field(default_factory=dict)
     _log_callback: Any = None
-    _emit_callback: Any = None
+    _event_bus: "EventBus | None" = None
+    _get_logs: Callable[[], list["LogEntry"]] | None = None
 
     def log(self, level: str, message: str) -> None:
         """Log a message to the application log."""
         if self._log_callback:
             self._log_callback(level, message)
 
-    def emit(self, event: str, data: Any = None) -> None:
-        """Emit an event for other plugins to listen to."""
-        if self._emit_callback:
-            self._emit_callback(event, data)
+    def subscribe(self, event: str, callback: Callable[[Any], None]) -> Callable[[], None]:
+        """Subscribe to an event.
+
+        Args:
+            event: Event name to subscribe to
+            callback: Function to call when event is published
+
+        Returns:
+            Unsubscribe function
+        """
+        if self._event_bus:
+            return self._event_bus.subscribe(event, callback)
+        return lambda: None  # No-op if no event bus
+
+    def publish(self, event: str, data: Any = None) -> None:
+        """Publish an event for other plugins to receive."""
+        if self._event_bus:
+            self._event_bus.publish(event, data)
 
     def get_state(self) -> dict[str, Any]:
         """Get the plugin's persistent state."""
@@ -47,6 +64,12 @@ class PluginContext:
     def set_state(self, key: str, value: Any) -> None:
         """Set a value in the plugin's persistent state."""
         self._state[key] = value
+
+    def get_logs(self) -> list["LogEntry"]:
+        """Get application logs from the registry."""
+        if self._get_logs:
+            return self._get_logs()
+        return []
 
 
 class Plugin(ABC):
@@ -68,6 +91,9 @@ class Plugin(ABC):
 
     # Collection configuration
     interval: int = 5  # Collection interval in seconds
+
+    # Plugin CSS (optional - for plugin-specific styling)
+    css: str = ""
 
     async def on_init(self, context: PluginContext) -> None:
         """Called when plugin is initialized."""

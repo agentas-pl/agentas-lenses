@@ -11,7 +11,6 @@ from textual.widgets import Footer, Header
 from .components.dashboard import Dashboard
 from .config import Config, get_available_ssh_keys
 from .plugins import PluginRegistry, load_plugins
-from .plugins.available.logs import plugin as logs_plugin
 from .ssh.client import SSHClient
 
 
@@ -21,70 +20,71 @@ class AgentasLensesApp(App):
     TITLE = "Agentas Lenses"
     SUB_TITLE = "SSH-based observability"
 
-    CSS = """
-    Screen {
-        background: $surface;
-    }
-
-    #connection-status {
-        dock: top;
-        height: 1;
-        padding: 0 1;
-        background: $surface-darken-1;
-    }
-
-    Dashboard {
-        height: 100%;
-    }
-
-    TabbedContent {
-        height: 100%;
-    }
-
-    TabPane {
-        padding: 1;
-    }
-
-    PluginContent {
-        height: auto;
-    }
-    """
+    CSS_PATH = "app.tcss"
 
     BINDINGS = [
-        Binding("q", "quit", "Quit"),
-        Binding("1", "switch_tab(1)", "Tab 1", show=False),
-        Binding("2", "switch_tab(2)", "Tab 2", show=False),
-        Binding("3", "switch_tab(3)", "Tab 3", show=False),
-        Binding("4", "switch_tab(4)", "Tab 4", show=False),
-        Binding("5", "switch_tab(5)", "Tab 5", show=False),
-        Binding("6", "switch_tab(6)", "Tab 6", show=False),
-        Binding("7", "switch_tab(7)", "Tab 7", show=False),
-        Binding("8", "switch_tab(8)", "Tab 8", show=False),
-        Binding("9", "switch_tab(9)", "Tab 9", show=False),
-        Binding("r", "refresh", "Refresh"),
+        Binding("q", "quit", "Quit", priority=True),
+        Binding("1", "switch_tab(1)", "Tab 1", show=False, priority=True),
+        Binding("2", "switch_tab(2)", "Tab 2", show=False, priority=True),
+        Binding("3", "switch_tab(3)", "Tab 3", show=False, priority=True),
+        Binding("4", "switch_tab(4)", "Tab 4", show=False, priority=True),
+        Binding("5", "switch_tab(5)", "Tab 5", show=False, priority=True),
+        Binding("6", "switch_tab(6)", "Tab 6", show=False, priority=True),
+        Binding("7", "switch_tab(7)", "Tab 7", show=False, priority=True),
+        Binding("8", "switch_tab(8)", "Tab 8", show=False, priority=True),
+        Binding("9", "switch_tab(9)", "Tab 9", show=False, priority=True),
+        Binding("r", "refresh", "Refresh", priority=True),
     ]
 
     def __init__(self, config: Config, use_password: bool = False) -> None:
         super().__init__()
         self.config = config
         self.use_password = use_password
-        self._registry = PluginRegistry()
+        self.plugin_registry = PluginRegistry()
         self._ssh: SSHClient | None = None
         self._dashboard: Dashboard | None = None
         self._password: str | None = None
 
+        # Load plugins synchronously so they're available for compose()
+        self._load_plugins_sync()
+
     def compose(self) -> ComposeResult:
         """Compose the application layout."""
         yield Header()
-        yield Dashboard(self._registry, id="dashboard")
+        yield Dashboard(self.plugin_registry, id="dashboard")
         yield Footer()
+
+    def _load_plugins_sync(self) -> None:
+        """Load plugins synchronously (for compose)."""
+        plugins = load_plugins(self.config.plugins)
+        plugin_css_parts = []
+
+        for plugin in plugins:
+            self.plugin_registry.add(plugin)
+
+            # Collect plugin CSS
+            if plugin.css:
+                plugin_css_parts.append(f"/* Plugin: {plugin.id} */\n{plugin.css}")
+
+        # Store combined plugin CSS for later
+        self._plugin_css = "\n\n".join(plugin_css_parts)
 
     async def on_mount(self) -> None:
         """Initialize the application after mounting."""
         self._dashboard = self.query_one("#dashboard", Dashboard)
 
-        # Load plugins
-        await self._load_plugins()
+        # Apply plugin CSS dynamically
+        if self._plugin_css:
+            try:
+                self.stylesheet.add_source(
+                    self._plugin_css, path="plugins.tcss", is_default_css=False
+                )
+            except (AttributeError, TypeError):
+                pass  # CSS already loaded via CSS_PATH
+
+        # Initialize plugins (call on_init)
+        await self.plugin_registry.initialize_all()
+        self.plugin_registry.log("info", f"Loaded {len(self.plugin_registry.plugins)} plugins")
 
         # Get password if needed (before entering Textual event loop)
         if self.use_password and not self.config.default_key:
@@ -93,19 +93,6 @@ class AgentasLensesApp(App):
 
         # Connect to SSH
         self._connect_ssh()
-
-    async def _load_plugins(self) -> None:
-        """Load and register plugins."""
-        plugins = load_plugins(self.config.plugins)
-
-        for plugin in plugins:
-            # Special handling for logs plugin - give it registry access
-            if plugin.id == "logs":
-                plugin._registry = self._registry
-
-            await self._registry.register(plugin)
-
-        self._registry.log("info", f"Loaded {len(plugins)} plugins")
 
     @work(exclusive=True)
     async def _connect_ssh(self) -> None:
@@ -127,13 +114,13 @@ class AgentasLensesApp(App):
 
         try:
             await self._ssh.connect()
-            self._registry.log("info", f"Connected to {host}")
+            self.plugin_registry.log("info", f"Connected to {host}")
 
             if self._dashboard:
                 self._dashboard.update_connection_status("connected", host)
 
             # Notify plugins
-            await self._registry.connect(self._ssh)
+            await self.plugin_registry.connect(self._ssh)
 
             # Add host to recent hosts
             self.config.add_recent_host(host)
@@ -141,7 +128,7 @@ class AgentasLensesApp(App):
 
         except Exception as e:
             error_msg = str(e)
-            self._registry.log("error", f"Connection failed: {error_msg}")
+            self.plugin_registry.log("error", f"Connection failed: {error_msg}")
 
             if self._dashboard:
                 self._dashboard.update_connection_status("error", host, error_msg)
@@ -159,13 +146,13 @@ class AgentasLensesApp(App):
         if not self._ssh or not self._ssh.connected:
             return
 
-        for instance in self._registry.plugins:
-            await self._registry.collect_once(instance.plugin.id)
+        for instance in self.plugin_registry.plugins:
+            await self.plugin_registry.collect_once(instance.plugin.id)
 
-        self._registry.log("info", "Manual refresh completed")
+        self.plugin_registry.log("info", "Manual refresh completed")
 
     async def on_unmount(self) -> None:
         """Clean up on application exit."""
-        await self._registry.destroy()
+        await self.plugin_registry.destroy()
         if self._ssh:
             await self._ssh.disconnect()

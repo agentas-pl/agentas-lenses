@@ -17,6 +17,7 @@ from .config import load_config
 @click.option("--port", "-p", default=22, help="SSH port")
 @click.option("--interval", "-i", default=2, help="Default collection interval in seconds")
 @click.option("--password", is_flag=True, help="Use password authentication")
+@click.option("--dev", is_flag=True, help="Enable dev mode (CSS hot reload with Ctrl+R)")
 @click.version_option()
 def main(
     host: str | None,
@@ -25,6 +26,7 @@ def main(
     port: int,
     interval: int,
     password: bool,
+    dev: bool,
 ) -> None:
     """Agentas Lenses - SSH-based observability framework.
 
@@ -52,6 +54,11 @@ def main(
     if not config.default_user:
         click.echo("Error: No user specified. Use --user or set default_user in config.", err=True)
         sys.exit(1)
+
+    if dev:
+        # Dev mode: must be set before app creation
+        import os
+        os.environ["TEXTUAL"] = "devtools"
 
     app = AgentasLensesApp(config=config, use_password=password)
     app.run()

@@ -41,11 +41,11 @@ class ConnectionStatus(Static):
     def _render_status(self) -> None:
         """Render the status indicator."""
         if self.status == "connected":
-            self.update(f"[green]● Connected to {self.host}[/green]")
+            self.update(f"[#0db575]●[/] Connected to [bold cyan]{self.host}[/bold cyan]")
         elif self.status == "connecting":
             spinner = self._spinner_chars[self._spinner_frame]
-            self.update(f"[yellow]{spinner} Connecting to {self.host}...[/yellow]")
+            self.update(f"[yellow]{spinner}[/yellow] Connecting to [cyan]{self.host}[/cyan]...")
         elif self.status == "error":
-            self.update(f"[red]✗ Error: {self.error_message}[/red]")
+            self.update(f"[red]✗[/red] [red]Error: {self.error_message}[/red]")
         else:
             self.update("[dim]○ Disconnected[/dim]")

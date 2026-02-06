@@ -3,14 +3,14 @@
 from dataclasses import dataclass
 from typing import Any
 
-from rich.progress_bar import ProgressBar
+from rich.panel import Panel
 from rich.text import Text
 from textual.containers import Vertical, Horizontal, Grid
 from textual.widget import Widget
 from textual.widgets import Static
 
-from ...ssh.client import SSHClient
-from ..types import Plugin, PluginContext
+from ....ssh.client import SSHClient
+from ...types import Plugin, PluginContext
 
 
 @dataclass
@@ -107,6 +107,12 @@ class SystemPlugin(Plugin):
 
     interval = 2
 
+    css = """
+    #tab-system {
+        background: #000000;
+    }
+    """
+
     async def collect(self, ssh: SSHClient, context: PluginContext) -> dict[str, Any]:
         """Collect system metrics."""
         # Collect all data in parallel
@@ -116,7 +122,7 @@ class SystemPlugin(Plugin):
         memory_cmd = "free -b | grep Mem"
         disk_cmd = "df -B1 --output=source,target,size,used,pcent 2>/dev/null | tail -n +2 | grep -E '^/dev/'"
         network_cmd = "cat /proc/net/dev | tail -n +3"
-        process_cmd = "ps aux --sort=-%cpu | head -4 | tail -3"
+        process_cmd = "top -bn1 | awk 'NR>7 {print}' | head -3"
 
         results = await ssh.exec(
             f"{hostname_cmd}; echo '---SEPARATOR---'; "
@@ -177,19 +183,22 @@ class SystemPlugin(Plugin):
                         tx_bytes=int(net_parts[9]),
                     ))
 
-        # Parse processes
+        # Parse processes (top format: PID USER PR NI VIRT RES SHR S %CPU %MEM TIME+ COMMAND)
         processes = []
         for line in parts[6].strip().split("\n"):
             if not line.strip():
                 continue
             proc_parts = line.split()
-            if len(proc_parts) >= 11:
-                processes.append(ProcessInfo(
-                    pid=int(proc_parts[1]),
-                    name=proc_parts[10],
-                    cpu=float(proc_parts[2]),
-                    memory=float(proc_parts[3]),
-                ))
+            if len(proc_parts) >= 12:
+                try:
+                    processes.append(ProcessInfo(
+                        pid=int(proc_parts[0]),
+                        name=proc_parts[11],
+                        cpu=float(proc_parts[8]),
+                        memory=float(proc_parts[9]),
+                    ))
+                except (ValueError, IndexError):
+                    continue
 
         data = SystemData(
             hostname=hostname,
@@ -241,50 +250,57 @@ class SystemPlugin(Plugin):
         if error:
             return Static(f"[red]Error: {error}[/red]")
         if data is None:
-            return Static("[blue]Loading system metrics...[/blue]")
+            return Static("[blue]System: Loading...[/blue]")
 
         lines = []
 
-        # Header
-        lines.append(f"[bold cyan]Host:[/bold cyan] {data['hostname']}")
-        lines.append(f"[bold cyan]Uptime:[/bold cyan] {data['uptime']}")
-        lines.append("")
-
         # CPU
         cpu = data["cpu"]
-        cpu_color = "green" if cpu["usage"] < 60 else "yellow" if cpu["usage"] < 80 else "red"
-        lines.append(f"[bold]CPU[/bold] ({cpu['cores']} cores)")
-        lines.append(f"  [{cpu_color}]{'█' * int(cpu['usage'] / 5)}{'░' * (20 - int(cpu['usage'] / 5))}[/{cpu_color}] {cpu['usage']:.1f}%")
+        cpu_color = "#0db575" if cpu["usage"] < 60 else "yellow" if cpu["usage"] < 80 else "red"
+        filled = int(cpu["usage"] / 5)
+        bar = f"[{cpu_color}]{'█' * filled}[/][#555555]{'░' * (20 - filled)}[/]"
+        lines.append(f"[bold]CPU[/bold]          {bar} [{cpu_color}]{cpu['usage']:.1f}%[/]")
         lines.append("")
 
         # Memory
         mem = data["memory"]
-        mem_color = "green" if mem["percent"] < 60 else "yellow" if mem["percent"] < 80 else "red"
-        lines.append(f"[bold]Memory[/bold] ({format_bytes(mem['used'])} / {format_bytes(mem['total'])})")
-        lines.append(f"  [{mem_color}]{'█' * int(mem['percent'] / 5)}{'░' * (20 - int(mem['percent'] / 5))}[/{mem_color}] {mem['percent']:.1f}%")
+        mem_color = "#0db575" if mem["percent"] < 60 else "yellow" if mem["percent"] < 80 else "red"
+        filled = int(mem["percent"] / 5)
+        bar = f"[{mem_color}]{'█' * filled}[/][#555555]{'░' * (20 - filled)}[/]"
+        mem_info = f"[dim]{format_bytes(mem['used'])} / {format_bytes(mem['total'])}[/]"
+        lines.append(f"[bold]Memory[/bold]       {bar} [{mem_color}]{mem['percent']:.1f}%[/]  {mem_info}")
         lines.append("")
 
         # Disks
-        lines.append("[bold]Disks[/bold]")
-        for disk in data["disks"][:3]:  # Show first 3 disks
-            d_color = "green" if disk["percent"] < 60 else "yellow" if disk["percent"] < 80 else "red"
-            lines.append(f"  {disk['mount']}: [{d_color}]{'█' * int(disk['percent'] / 5)}{'░' * (20 - int(disk['percent'] / 5))}[/{d_color}] {disk['percent']:.0f}%")
-        lines.append("")
+        for disk in data["disks"][:3]:
+            d_color = "#0db575" if disk["percent"] < 60 else "yellow" if disk["percent"] < 80 else "red"
+            filled = int(disk["percent"] / 5)
+            bar = f"[{d_color}]{'█' * filled}[/][#555555]{'░' * (20 - filled)}[/]"
+            mount = disk["mount"][:10].ljust(10)
+            lines.append(f"[bold]{mount}[/bold]   {bar} [{d_color}]{disk['percent']:.0f}%[/]")
+            lines.append("")
 
         # Network
         if data["network"]:
-            lines.append("[bold]Network[/bold]")
-            for net in data["network"][:3]:  # Show first 3 interfaces
-                lines.append(f"  {net['interface']}: ↓{format_bytes(net['rx_bytes'])} ↑{format_bytes(net['tx_bytes'])}")
+            lines.append("[bold dim]Network:[/bold dim]")
+            for net in data["network"][:2]:
+                rx = format_bytes(net["rx_bytes"])
+                tx = format_bytes(net["tx_bytes"])
+                lines.append(f"  [dim]{net['interface']}:[/dim] [#0db575]↓{rx}[/] [dim]/[/] [red]↑{tx}[/]")
             lines.append("")
 
         # Top Processes
         if data["top_processes"]:
-            lines.append("[bold]Top Processes[/bold]")
+            lines.append("[bold dim]Top Processes:[/bold dim]   [dim]CPU     MEM     COMMAND[/dim]")
             for proc in data["top_processes"]:
-                lines.append(f"  {proc['name'][:20]:<20} CPU: {proc['cpu']:5.1f}%  MEM: {proc['memory']:5.1f}%")
+                name = proc["name"][:20]
+                lines.append(f"  [yellow]{proc['cpu']:5.1f}%[/yellow]   [cyan]{proc['memory']:5.1f}%[/cyan]   [white]{name}[/white]")
 
-        return Static("\n".join(lines))
+        content = "\n".join(lines)
+        title = f"[bold #0db575]System[/bold #0db575] [dim]{data['hostname']}[/dim]"
+        subtitle = f"[dim]{data['uptime']}[/dim]"
+        panel = Panel(content, border_style="#0db575", title=title, subtitle=subtitle, title_align="left", padding=(1, 2))
+        return Static(panel)
 
 
 plugin = SystemPlugin()

@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Any
 
 from ..ssh.client import SSHClient
+from .events import EventBus
 from .types import LogEntry, Plugin, PluginContext, PluginInstance
 
 
@@ -20,6 +21,7 @@ class PluginRegistry:
         self._logs: list[LogEntry] = []
         self._log_callbacks: list[Callable[[LogEntry], None]] = []
         self._data_callbacks: list[Callable[[str, dict[str, Any] | None, str | None], None]] = []
+        self._event_bus = EventBus()
 
     @property
     def plugins(self) -> list[PluginInstance]:
@@ -49,6 +51,8 @@ class PluginRegistry:
             self._logs = self._logs[-100:]
         for callback in self._log_callbacks:
             callback(entry)
+        # Publish to event bus for plugins
+        self._event_bus.publish("log", entry)
 
     def _emit_data(
         self, plugin_id: str, data: dict[str, Any] | None, error: str | None
@@ -67,12 +71,25 @@ class PluginRegistry:
         )
         self._emit_log(entry)
 
+    def add(self, plugin: Plugin, config: dict[str, Any] | None = None) -> None:
+        """Add a plugin to the registry (synchronous, no init)."""
+        context = PluginContext(
+            config=config or {},
+            _log_callback=lambda level, msg: self.log(level, msg, plugin.id),
+            _event_bus=self._event_bus,
+            _get_logs=lambda: self._logs.copy(),
+        )
+
+        instance = PluginInstance(plugin=plugin, context=context)
+        self._instances[plugin.id] = instance
+
     async def register(self, plugin: Plugin, config: dict[str, Any] | None = None) -> None:
         """Register and initialize a plugin."""
         context = PluginContext(
             config=config or {},
             _log_callback=lambda level, msg: self.log(level, msg, plugin.id),
-            _emit_callback=lambda event, data: None,  # TODO: implement events
+            _event_bus=self._event_bus,
+            _get_logs=lambda: self._logs.copy(),
         )
 
         instance = PluginInstance(plugin=plugin, context=context)
@@ -84,6 +101,17 @@ class PluginRegistry:
         except Exception as e:
             self.log("error", f"Failed to initialize plugin '{plugin.name}': {e}", plugin.id)
             instance.error = str(e)
+
+    async def initialize_all(self) -> None:
+        """Initialize all registered plugins (call on_init)."""
+        for instance in self._instances.values():
+            try:
+                await instance.plugin.on_init(instance.context)
+                self.log("info", f"Plugin '{instance.plugin.name}' initialized", instance.plugin.id)
+            except Exception as e:
+                pid = instance.plugin.id
+                self.log("error", f"Failed to initialize plugin: {e}", pid)
+                instance.error = str(e)
 
     async def unregister(self, plugin_id: str) -> None:
         """Unregister and destroy a plugin."""

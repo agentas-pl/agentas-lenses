@@ -1,0 +1,60 @@
+Screen {
+    background: $surface;
+}
+
+#connection-status {
+    dock: top;
+    height: 1;
+    padding: 0 1;
+    background: $surface-darken-1;
+    color: $text;
+}
+
+Dashboard {
+    height: 100%;
+}
+
+TabbedContent {
+    height: 100%;
+}
+
+TabbedContent > ContentSwitcher {
+    height: 100%;
+}
+
+Tabs {
+    background: $surface-darken-1;
+}
+
+Tab {
+    padding: 0 2;
+    color: $text-muted;
+}
+
+Tab:focus {
+    text-style: bold;
+}
+
+Tab.-active {
+    color: $secondary;
+    text-style: bold;
+}
+
+TabPane {
+    padding: 1;
+    background: #000000;
+}
+
+PluginContent {
+    height: auto;
+    color: $text;
+}
+
+Header {
+    background: $primary-darken-2;
+    color: $text;
+}
+
+Footer {
+    background: $surface-darken-1;
+}
