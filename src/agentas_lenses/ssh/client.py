@@ -48,11 +48,16 @@ class SSHClient:
             if self._connection is not None:
                 return
 
+            # Read ~/.ssh/config for IdentityFile, Port, User, etc.
+            ssh_config = Path.home() / ".ssh" / "config"
+            config_paths = [str(ssh_config)] if ssh_config.exists() else []
+
             options: dict[str, Any] = {
                 "host": self.host,
                 "username": self.username,
                 "port": self.port,
                 "known_hosts": None,  # Disable host key checking for simplicity
+                "config": config_paths,
             }
 
             # Use SSH agent if available

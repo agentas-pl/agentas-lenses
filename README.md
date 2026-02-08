@@ -19,6 +19,10 @@ A modular SSH-based observability framework with a terminal UI built with Python
 git clone https://github.com/yourusername/agentas-lenses.git
 cd agentas-lenses
 
+# Create and activate a virtual environment
+python3 -m venv .venv
+source .venv/bin/activate
+
 # Install with pip
 pip install -e .
 
@@ -60,6 +64,74 @@ Configuration is stored in `~/.config/agentas-lenses/config.json`:
   "default_host": "192.168.1.100",
   "interval": 2,
   "plugins": ["system", "docker", "logs"]
+}
+```
+
+## Launchers (Sway / Wayland)
+
+### .desktop file (rofi / wofi / app launchers)
+
+Place in `~/.local/share/applications/agentas-lenses.desktop`:
+
+```ini
+[Desktop Entry]
+Name=Agentas Lenses
+Exec=foot --app-id agentas-lenses /path/to/.venv/bin/agentas-lenses
+Type=Application
+Terminal=false
+Categories=System;Monitor;
+Comment=SSH-based observability framework
+```
+
+### Sway floating window rule
+
+Add to your sway config (`~/.config/sway/config`) to open the app as a floating window in the top-right corner:
+
+```
+for_window [app_id="agentas-lenses"] floating enable, resize set 900 600, move position 1010 10
+```
+
+### Waybar custom module
+
+Add `"custom/agentas-lenses"` to your `modules-right` and define the module.
+
+The `exec` should point to a script file (waybar doesn't support inline commands well). Create `~/.config/waybar/scripts/agentas-lenses.sh`:
+
+```bash
+#!/bin/bash
+if ping -c1 -W2 YOUR_HOST >/dev/null 2>&1; then
+    echo '{"text": "lenses", "alt": "up", "tooltip": "YOUR_HOST - online"}'
+else
+    echo '{"text": "lenses", "alt": "down", "tooltip": "YOUR_HOST - offline"}'
+fi
+```
+
+Create a toggle script at `~/.config/waybar/scripts/agentas-lenses-toggle.sh` to show/hide via scratchpad:
+
+```bash
+#!/bin/bash
+if swaymsg '[app_id=agentas-lenses] scratchpad show' 2>/dev/null | grep -q '"success": true'; then
+    exit 0
+fi
+if swaymsg '[app_id=agentas-lenses] move scratchpad' 2>/dev/null | grep -q '"success": true'; then
+    exit 0
+fi
+foot --app-id agentas-lenses /path/to/.venv/bin/agentas-lenses &
+```
+
+Make both scripts executable (`chmod +x`), then add the module:
+
+```jsonc
+"custom/agentas-lenses": {
+    "format": "{icon} {text}",
+    "return-type": "json",
+    "interval": 30,
+    "exec": "~/.config/waybar/scripts/agentas-lenses.sh",
+    "format-icons": {
+        "up": "󰒋",
+        "down": "󰒎"
+    },
+    "on-click": "~/.config/waybar/scripts/agentas-lenses-toggle.sh"
 }
 ```
 
